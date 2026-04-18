@@ -1,6 +1,7 @@
 # POSE: Fast and Approximate Kernelized Parallel Coordinates Visualization
 
-This repository provides a **Java implementation of POSE**, a *polynomial series expansion* framework for generating **Kernelized Parallel Coordinates Visualization (KPCV)** with a **per-pixel absolute error guarantee**.
+This repository provides a **Java implementation of POSE**, a *polynomial series expansion* 
+framework for generating **Kernelized Parallel Coordinates Visualization (KPCV)** with error guarantee.
 
 POSE supports two instantiations:
 - **POSE_Taylor** (`--methodId 1`)
