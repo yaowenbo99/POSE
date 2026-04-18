@@ -1,4 +1,3 @@
-// File: src/main/java/com/data/Main.java
 package com.data;
 
 import com.data.Do.PixelSet;

@@ -20,7 +20,6 @@ public class OrderParams {
         this.weight = weight;
         this.errorA = errorA;
 
-        // lambda grid
         double[] lambdaValues = linspace(1e-6, 1.0 - 1e-6, 1000);
 
         int bestU = Integer.MAX_VALUE;
@@ -31,7 +30,6 @@ public class OrderParams {
         for (double lambda : lambdaValues) {
 
             double cutErr = lambda * errorA / weight;
-            cutErr = Math.max(cutErr, 1e-300); // avoid log(0)
             double r_c = bandwidth * Math.sqrt(-2.0 * Math.log(cutErr));
 
             double funcErr = (1.0 - lambda) * errorA;

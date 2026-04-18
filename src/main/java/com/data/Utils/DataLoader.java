@@ -14,7 +14,7 @@ public class DataLoader {
             return loadCSV(filePath, nrow, useCols);
         }
 
-        try (InputStream is = new FileInputStream(filePath); Workbook wb = StreamingReader.builder().rowCacheSize(1000)  // 行缓存
+        try (InputStream is = new FileInputStream(filePath); Workbook wb = StreamingReader.builder().rowCacheSize(1000)
                 .bufferSize(4096).open(is)) {
 
             Sheet sheet = wb.getSheetAt(0);
@@ -43,7 +43,7 @@ public class DataLoader {
                 for (String name : useCols) {
                     Integer idx = nameToIndex.get(name);
                     if (idx == null) {
-                        throw new IllegalArgumentException("列名不存在: " + name);
+                        throw new IllegalArgumentException("No name exists: " + name);
                     }
                     colIdx.add(idx);
                 }
@@ -103,7 +103,7 @@ public class DataLoader {
                 colIdx = new ArrayList<>();
                 for (String name : useCols) {
                     Integer idx = nameToIndex.get(name);
-                    if (idx == null) throw new IllegalArgumentException("列名不存在: " + name);
+                    if (idx == null) throw new IllegalArgumentException("No name exists: " + name);
                     colIdx.add(idx);
                 }
             }
