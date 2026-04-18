@@ -16,7 +16,7 @@ public class Main {
     public static void main(String[] args) {
 
         // ------------------------------------------------------------
-        // 1) User-configurable CLI arguments (with defaults)
+        // 1) User-configurable CLI arguments
         // ------------------------------------------------------------
         // (1) Choose POSE instantiation:
         //     1 = POSE_Taylor

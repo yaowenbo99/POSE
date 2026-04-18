@@ -17,21 +17,15 @@ import java.util.stream.IntStream;
 @Data
 public class MainStart {
 
-    // ---- inputs ----
     int methodId;
     int datasetId;
     int nrows;
     int x_res;
     int y_res;
     String interpolationMethod;
-
-    double errorA;     // absolute error bound epsilon
-    double weight;     // kernel weight w
-
-    // Optional dataset override (like your sample)
-    String datasetName;   // if not null, override datasetId mapping
-
-    // ---- outputs ----
+    double errorA;
+    double weight;
+    String datasetName;
     Set<Integer> xInfo;
 
     public MainStart(int methodId,
