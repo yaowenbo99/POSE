@@ -66,7 +66,7 @@ public class OrderParams {
     }
 
     private ChebyResult computeChebyOrder(double r_c, double error) {
-        double beta = (r_c * r_c) / (4.0 * this.bandwidth * this.bandwidth);
+        double beta = computeChebyshevBeta(r_c, this.bandwidth);
 
         double[] rhoValues = linspace(1.01, 400.0, 10000);
 
@@ -91,9 +91,13 @@ public class OrderParams {
         return new ChebyResult((int) bestU, bestRho);
     }
 
+    public static double computeChebyshevBeta(double r_c, double bandwidth) {
+        return (r_c * r_c) / (2.0 * bandwidth * bandwidth);
+    }
+
 
     private int computeTaylorOrder(double r_c, double error) {
-        double x = (r_c * r_c) / (2 * this.bandwidth * this.bandwidth); // rc^2/h^2
+        double x = (r_c * r_c) / (this.bandwidth * this.bandwidth);
 
         int t = 1;
         double bound = this.weight * x;

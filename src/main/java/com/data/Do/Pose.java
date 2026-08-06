@@ -1,17 +1,27 @@
 package com.data.Do;
 
-import java.util.List;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.List;
 
 public class Pose {
     int methodId;                 // 1: Taylor, 2: Chebyshev
     OrderParams params;
     int xRes;                     // full x-range for this axis pair
     int yRes;
-    List<Pixel> pJ;               // full pixel set P_j for this axis pair
+    List<Pixel> pJ;               // full interpolated pixel set P_j for this axis pair
     double bandwidthForPair;
+
+    private int maxPow;
+    private int rcPix;
+    private int pjSize;
+    private double[][] binomial;
+    private BigDecimal[] aTaylor;
+    private ChebCoefficients chebyshev;
+    private double[][] prefixSums;
+    private boolean coefficientsPrepared;
+    private boolean prefixSumBuilt;
 
     private static final MathContext MC = new MathContext(200, RoundingMode.HALF_UP);
 
@@ -25,82 +35,109 @@ public class Pose {
     }
 
     public void run(PixelSet localSet, int startX, int endX, OrderParams params) {
-        final int u = params.getU();
-        final int maxPow = 2 * u;
-        final int fullX = this.xRes;
-        final int Y = this.yRes;
+        if (!hasPixels()) {
+            return;
+        }
+        prepareCoefficients(params);
+        buildPrefixSum();
+        evaluateDensity(localSet, startX, endX, params);
+    }
 
-        if (pJ == null || pJ.isEmpty()) {
+    public boolean hasPixels() {
+        return pJ != null && !pJ.isEmpty();
+    }
+
+    public void prepareCoefficients(OrderParams params) {
+        if (!hasPixels()) {
             return;
         }
 
-        final double rcReal = params.getRC();
-        final int rcPix = (int) Math.floor(rcReal + 1e-12);
+        final int u = params.getU();
+        this.maxPow = 2 * u;
+        this.rcPix = (int) Math.floor(params.getRC() + 1e-12);
+        this.binomial = computeBinomialCoefficients(u);
+        this.aTaylor = null;
+        this.chebyshev = null;
 
-        // Binomial coefficients up to 2u
-        final double[][] C = computeBinomialCoefficients(u);
-
-        double[] aTaylor = null;
-        ChebCoefficients cheb = null;
-
-        if (this.methodId == 1) {
-            aTaylor = prepareTaylorCoefficients(u, this.bandwidthForPair);
-        } else if (this.methodId == 2) {
-            cheb = prepareChebyshevCoefficients(u, rcReal, this.bandwidthForPair);
+        if (methodId == 1) {
+            this.aTaylor = prepareTaylorCoefficientsBD(u, bandwidthForPair);
+        } else if (methodId == 2) {
+            this.chebyshev = prepareChebyshevCoefficients(u, params.getRC(), bandwidthForPair);
         } else {
-            throw new IllegalArgumentException("Unknown methodId: " + this.methodId);
+            throw new IllegalArgumentException("Unknown methodId: " + methodId);
         }
 
-        final int pjSize = this.pJ.size();
+        this.pjSize = pJ.size();
+        this.coefficientsPrepared = true;
+        this.prefixSumBuilt = false;
+    }
 
-        // ------------------------------------------------------------
-        // Prefix-sum set construction
-        // ------------------------------------------------------------
-        double[][] S = null;
-
-        if (this.methodId == 2) {
-            S = buildPrefixSumSetFull(this.pJ, fullX, Y, maxPow);
-        } else {
-            // NOTE:
-            // Taylor: prefix-sum set SHOULD be built/queried using BigDecimal
-            S = buildPrefixSumSetFull(this.pJ, fullX, Y, maxPow);
+    public void buildPrefixSum() {
+        if (!hasPixels()) {
+            return;
         }
+        ensureCoefficientsPrepared();
+
+        this.prefixSums = buildPrefixSumSetFull(pJ, xRes, yRes, maxPow);
+        this.prefixSumBuilt = true;
+    }
+
+    public void evaluateDensity(PixelSet localSet, int startX, int endX, OrderParams params) {
+        if (!hasPixels()) {
+            return;
+        }
+        ensurePrefixSumBuilt();
 
         int left = Math.max(0, startX);
-        int right = Math.min(endX, fullX - 1);
+        int right = Math.min(endX, xRes - 1);
 
         for (int qx = left; qx <= right; qx++) {
             double[] qxPow = powTable(qx, maxPow);
 
-            for (int qy = 0; qy < Y; qy++) {
+            for (int qy = 0; qy < yRes; qy++) {
                 double density;
-
-                if (this.methodId == 1) {
-                    // Taylor:
-                    density = evaluateTaylorAtQ(
-                            S, C, aTaylor, qx, qy, rcPix, fullX, Y, params.getWeight(), pjSize
+                if (methodId == 1) {
+                    density = evaluateTaylorAtQBig(
+                            prefixSums, binomial, aTaylor,
+                            qx, qy, rcPix, xRes, yRes, params.getWeight(), pjSize
                     );
                 } else {
                     double[] qyPow = powTable(qy, maxPow);
                     density = evaluateChebyshevAtQ(
-                            S, C, cheb.alpha, cheb.expMinusBeta,
-                            qxPow, qyPow, qx, qy, rcPix, fullX, Y, params.getWeight(), pjSize
+                            prefixSums, binomial, chebyshev.alpha, chebyshev.expMinusBeta,
+                            qxPow, qyPow, qx, qy, rcPix, xRes, yRes,
+                            params.getWeight(), pjSize
                     );
                 }
-                if (density != 0.0) {
+
+                if (density > 0.0) {
                     localSet.getPixels()[qx][qy].addDensity(density);
                 }
             }
         }
     }
 
-    private double[] prepareTaylorCoefficients(int u, double h) {
-        double[] a = new double[u + 1];
-        double twoH2 = 2.0 * h * h;
+    private void ensureCoefficientsPrepared() {
+        if (!coefficientsPrepared) {
+            throw new IllegalStateException("Coefficients must be prepared before this phase.");
+        }
+    }
 
-        a[0] = 1.0;
+    private void ensurePrefixSumBuilt() {
+        ensureCoefficientsPrepared();
+        if (!prefixSumBuilt) {
+            throw new IllegalStateException("Prefix sums must be built before density evaluation.");
+        }
+    }
+
+    private BigDecimal[] prepareTaylorCoefficientsBD(int u, double h) {
+        BigDecimal[] a = new BigDecimal[u + 1];
+        BigDecimal twoH2 = bd(2.0 * h * h);
+
+        a[0] = BigDecimal.ONE;
         for (int k = 1; k <= u; k++) {
-            a[k] = -a[k - 1] / (k * twoH2);
+            BigDecimal denom = twoH2.multiply(bd(k), MC);
+            a[k] = a[k - 1].negate().divide(denom, MC);
         }
         return a;
     }
@@ -117,23 +154,21 @@ public class Pose {
         }
     }
 
-    private ChebCoefficients prepareChebyshevCoefficients(int u, double r_c, double h) {
-        double beta = (r_c * r_c) / (2.0 * h * h);
+    private ChebCoefficients prepareChebyshevCoefficients(int u, double rC, double h) {
+        double beta = OrderParams.computeChebyshevBeta(rC, h);
         double expMinusBeta = Math.exp(-beta);
 
         double[] b = chebyshevCoefficientsExp(u, beta);
         double[][] c = chebyshevPowerCoefficients(u);
+        double[][] binom = computeBinomialCoefficients(u);
 
         double[] alpha = new double[u + 1];
-
         double[] invRcPow2t = new double[u + 1];
         invRcPow2t[0] = 1.0;
-        double rc2 = r_c * r_c;
+        double rc2 = rC * rC;
         for (int t = 1; t <= u; t++) {
             invRcPow2t[t] = invRcPow2t[t - 1] / rc2;
         }
-
-        double[][] binom = computeBinomialCoefficients(u);
 
         for (int t = 0; t <= u; t++) {
             double sum = 0.0;
@@ -193,7 +228,6 @@ public class Pose {
     private double[][] buildPrefixSumSetFull(List<Pixel> pixels, int X, int Y, int maxPow) {
         int stride = Y + 1;
         int size = (X + 1) * (Y + 1);
-
         int dim = maxPow + 1;
         double[][] S = new double[dim * dim][size];
 
@@ -207,7 +241,6 @@ public class Pose {
 
             double[] pxPow = powTable(x, maxPow);
             double[] pyPow = powTable(y, maxPow);
-
             int baseIdx = (x + 1) * stride + (y + 1);
 
             for (int a = 0; a <= maxPow; a++) {
@@ -241,7 +274,8 @@ public class Pose {
 
     private double evaluateChebyshevAtQ(double[][] S, double[][] C, double[] alpha, double expMinusBeta,
                                         double[] qxPow, double[] qyPow,
-                                        int qx, int qy, int rcPix, int X, int Y, double w, int pjSize) {
+                                        int qx, int qy, int rcPix, int X, int Y,
+                                        double w, int pjSize) {
         int u = alpha.length - 1;
         double sum = 0.0;
 
@@ -253,21 +287,22 @@ public class Pose {
         return (w * expMinusBeta / (double) pjSize) * sum;
     }
 
-    private double evaluateTaylorAtQ(double[][] S, double[][] C, double[] aTaylor,
-                                     int qx, int qy, int rcPix, int X, int Y, double w, int pjSize) {
+    private double evaluateTaylorAtQBig(double[][] S, double[][] C, BigDecimal[] aTaylor,
+                                        int qx, int qy, int rcPix, int X, int Y,
+                                        double w, int pjSize) {
         int u = aTaylor.length - 1;
         int maxPow = 2 * u;
+        BigDecimal[] qxPow = powTableBD(qx, maxPow);
+        BigDecimal[] qyPow = powTableBD(qy, maxPow);
 
-        double[] qxPow = powTable(qx, maxPow);
-        double[] qyPow = powTable(qy, maxPow);
-
-        double sum = 0.0;
+        BigDecimal sum = BigDecimal.ZERO;
         for (int k = 0; k <= u; k++) {
-            double distSum = distPowSum(S, C, qxPow, qyPow, qx, qy, rcPix, X, Y, k);
-            sum += aTaylor[k] * distSum;
+            BigDecimal distSum = distPowSumBD(S, C, qxPow, qyPow, qx, qy, rcPix, X, Y, k);
+            sum = sum.add(aTaylor[k].multiply(distSum, MC), MC);
         }
 
-        return (w / (double) pjSize) * sum;
+        BigDecimal norm = bd(w).divide(bd(pjSize), MC);
+        return norm.multiply(sum, MC).doubleValue();
     }
 
     private double distPowSum(double[][] S, double[][] C,
@@ -288,9 +323,46 @@ public class Pose {
                     double C2kb = C[twoKMinusI][b];
                     double qyTerm = qyPow[twoKMinusI - b];
                     double sign = (((a + b) & 1) == 0) ? 1.0 : -1.0;
-
                     double pab = rectSumMonomial(S, a, b, qx, qy, rcPix, X, Y);
                     total += Cki * C2ia * C2kb * qxTerm * qyTerm * sign * pab;
+                }
+            }
+        }
+
+        return total;
+    }
+
+    private BigDecimal distPowSumBD(double[][] S, double[][] C,
+                                    BigDecimal[] qxPow, BigDecimal[] qyPow,
+                                    int qx, int qy, int rcPix, int X, int Y, int k) {
+        BigDecimal total = BigDecimal.ZERO;
+
+        for (int i = 0; i <= k; i++) {
+            BigDecimal Cki = bd(C[k][i]);
+            int twoI = 2 * i;
+            int twoKMinusI = 2 * (k - i);
+
+            for (int a = 0; a <= twoI; a++) {
+                BigDecimal C2ia = bd(C[twoI][a]);
+                BigDecimal qxTerm = qxPow[twoI - a];
+
+                for (int b = 0; b <= twoKMinusI; b++) {
+                    BigDecimal C2kb = bd(C[twoKMinusI][b]);
+                    BigDecimal qyTerm = qyPow[twoKMinusI - b];
+                    BigDecimal sign = (((a + b) & 1) == 0) ? BigDecimal.ONE : BigDecimal.ONE.negate();
+                    double pabD = rectSumMonomial(S, a, b, qx, qy, rcPix, X, Y);
+                    if (pabD == 0.0) {
+                        continue;
+                    }
+
+                    BigDecimal term = Cki
+                            .multiply(C2ia, MC)
+                            .multiply(C2kb, MC)
+                            .multiply(qxTerm, MC)
+                            .multiply(qyTerm, MC)
+                            .multiply(sign, MC)
+                            .multiply(bd(pabD), MC);
+                    total = total.add(term, MC);
                 }
             }
         }
@@ -311,7 +383,6 @@ public class Pose {
 
         int dim = (int) Math.round(Math.sqrt(S.length));
         int ab = a * dim + b;
-
         double[] ps = S[ab];
         int stride = Y + 1;
 
@@ -331,6 +402,25 @@ public class Pose {
         }
         return p;
     }
+
+    private BigDecimal[] powTableBD(int v, int maxPow) {
+        BigDecimal[] p = new BigDecimal[maxPow + 1];
+        p[0] = BigDecimal.ONE;
+        BigDecimal bv = bd(v);
+        for (int i = 1; i <= maxPow; i++) {
+            p[i] = p[i - 1].multiply(bv, MC);
+        }
+        return p;
+    }
+
+    private static BigDecimal bd(double x) {
+        return BigDecimal.valueOf(x);
+    }
+
+    private static BigDecimal bd(int x) {
+        return BigDecimal.valueOf(x);
+    }
+
     public static double[][] computeBinomialCoefficients(int u) {
         if (u < 0) {
             throw new IllegalArgumentException("u must be non-negative");
