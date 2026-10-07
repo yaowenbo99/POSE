@@ -44,11 +44,11 @@ public final class SaveResult {
         }
         Files.write(directory.resolve("axis-pair-times.csv"),csv.toString().getBytes(StandardCharsets.UTF_8));
         if(!timing.parallel) {
-            StringBuilder figure=new StringBuilder("component,nanoseconds,seconds\n");
-            for(Map.Entry<String,Long> entry:timing.figure18Nanos().entrySet())
-                figure.append(entry.getKey()).append(',').append(entry.getValue()).append(',').append(entry.getValue()/1e9).append('\n');
-            figure.append("Total,").append(timing.endToEndNs).append(',').append(timing.endToEndNs/1e9).append('\n');
-            Files.write(directory.resolve("figure18.csv"),figure.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder runtimeBreak=new StringBuilder("component,nanoseconds,seconds\n");
+            for(Map.Entry<String,Long> entry:timing.runtimeBreakNanos().entrySet())
+                runtimeBreak.append(entry.getKey()).append(',').append(entry.getValue()).append(',').append(entry.getValue()/1e9).append('\n');
+            runtimeBreak.append("Total,").append(timing.endToEndNs).append(',').append(timing.endToEndNs/1e9).append('\n');
+            Files.write(directory.resolve("runtimeBreak.csv"),runtimeBreak.toString().getBytes(StandardCharsets.UTF_8));
         }
         report.put("status","completed");
         writeJson(report,directory.resolve("run.json"));

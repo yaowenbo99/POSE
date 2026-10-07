@@ -71,7 +71,7 @@ public final class Main {
                         .put("output_directory",directory.getFileName().toString()).put("status","completed")
                         .put("calculation_wall_ns",timing.calculationNs).put("end_to_end_wall_ns",timing.endToEndNs)
                         .put("cache_hits",timing.pairs.stream().filter(pair->pair.cacheHit).count())
-                        .put("figure18_ns",timing.parallel?JSONObject.NULL:new JSONObject(timing.figure18Nanos())));
+                        .put("runtimeBreak_ns",timing.parallel?JSONObject.NULL:new JSONObject(timing.runtimeBreakNanos())));
                 if(summary!=null) writeSummary(summary,results,"running",null);
                 runner.cancel(); runner=null;
             }
@@ -97,7 +97,7 @@ public final class Main {
         out.println("Calculation wall seconds: "+timing.calculationNs/1e9);
         out.println("End-to-end wall seconds: "+timing.endToEndNs/1e9);
         out.println(timing.parallel?"Axis-pair task time breakdown (seconds; not wall time):":"Running time breakdown (seconds):");
-        Map<String,Long> breakdown=timing.parallel?timing.axisPairBreakdown().toNanos():timing.figure18Nanos();
+        Map<String,Long> breakdown=timing.parallel?timing.axisPairBreakdown().toNanos():timing.runtimeBreakNanos();
         for(Map.Entry<String,Long> entry:breakdown.entrySet()) out.println(entry.getKey()+" = "+entry.getValue()/1e9);
         if(!timing.parallel) out.println("Total = "+timing.endToEndNs/1e9);
     }
@@ -116,7 +116,7 @@ public final class Main {
                     .append(',').append(run.getLong("cache_hits"));
             for(String component:RuntimeBreakdown.COMPONENTS) {
                 csv.append(',');
-                if(!run.isNull("figure18_ns")) csv.append(run.getJSONObject("figure18_ns").getLong(component)/1e9);
+                if(!run.isNull("runtimeBreak_ns")) csv.append(run.getJSONObject("runtimeBreak_ns").getLong(component)/1e9);
             }
             csv.append('\n');
         }
