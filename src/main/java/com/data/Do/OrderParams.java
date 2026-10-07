@@ -1,6 +1,7 @@
 package com.data.Do;
 
 import lombok.Data;
+import com.data.Utils.Cancellation;
 
 @Data
 public class OrderParams {
@@ -15,6 +16,10 @@ public class OrderParams {
     double bestLambda;
 
     public OrderParams(int methodId, double bandwidth, double weight, double errorA) {
+        if (!Double.isFinite(bandwidth) || bandwidth <= 0 || !Double.isFinite(weight) || weight <= 0
+                || !Double.isFinite(errorA) || errorA <= 0) throw new IllegalArgumentException("Finite positive parameters required");
+        if (!Double.isFinite(bandwidth * bandwidth) || bandwidth * bandwidth == 0.0)
+            throw new IllegalArgumentException("Bandwidth squared must be representable in double precision");
         this.methodId = methodId;
         this.bandwidth = bandwidth;
         this.weight = weight;
@@ -28,9 +33,12 @@ public class OrderParams {
         double bestRho = Double.NaN;
 
         for (double lambda : lambdaValues) {
+            Cancellation.check();
 
-            double cutErr = lambda * errorA / weight;
+            double cutErr = Math.min(1.0, lambda * (errorA / weight));
+            if (cutErr == 0.0) throw new IllegalArgumentException("Truncation budget underflows double precision");
             double r_c = bandwidth * Math.sqrt(-2.0 * Math.log(cutErr));
+            if (!Double.isFinite(r_c) || !Double.isFinite(r_c * r_c)) throw new IllegalArgumentException("Bandwidth too large");
 
             double funcErr = (1.0 - lambda) * errorA;
 
@@ -38,10 +46,10 @@ public class OrderParams {
             double innerRho = Double.NaN;
 
             if (methodId == 1) {
-                // Taylor
+
                 innerU = computeTaylorOrder(r_c, funcErr);
             } else if (methodId == 2) {
-                // Chebyshev
+
                 ChebyResult cr = computeChebyOrder(r_c, funcErr);
                 innerU = cr.order;
                 innerRho = cr.bestRho;
@@ -49,7 +57,7 @@ public class OrderParams {
                 throw new IllegalArgumentException("Invalid methodId: " + methodId + " (1=Taylor, 2=Chebyshev)");
             }
 
-            // pick the lambda that minimizes u
+
             if (innerU < bestU) {
                 bestU = innerU;
                 bestRc = r_c;
@@ -58,6 +66,8 @@ public class OrderParams {
             }
         }
 
+        if (bestU == Integer.MAX_VALUE || !Double.isFinite(bestLambda))
+            throw new ArithmeticException("No representable polynomial order found");
         this.u = bestU;
         this.rC = bestRc;
         this.bestLambda = bestLambda;
@@ -74,6 +84,7 @@ public class OrderParams {
         double bestRho = Double.NaN;
 
         for (double rho : rhoValues) {
+            Cancellation.check();
             double logRho = Math.log(rho);
             if (logRho <= 0) continue;
 
@@ -105,7 +116,7 @@ public class OrderParams {
         while (bound > error) {
             t++;
             bound = bound * x / t;
-            if (t > 10000) break;
+            if (t > 10000 || !Double.isFinite(bound)) throw new ArithmeticException("Taylor order search overflow");
         }
 
         return Math.max(0, t - 1);

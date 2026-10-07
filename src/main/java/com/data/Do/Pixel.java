@@ -6,7 +6,7 @@ import lombok.Data;
 public class Pixel {
     int x, y;
     double density = 0;
-    int weight = 1;
+    double weight = 1.0;
     double rangeSquare;
     double px;
     double py;

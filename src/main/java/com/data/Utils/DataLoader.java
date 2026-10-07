@@ -2,180 +2,122 @@ package com.data.Utils;
 
 import com.monitorjbl.xlsx.StreamingReader;
 import org.apache.poi.ss.usermodel.*;
-
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.util.*;
 
-
 public class DataLoader {
-    public double[][] loadData(String filePath, Integer nrow, List<String> useCols) throws Exception {
-
-        if (filePath.endsWith(".csv")) {
-            return loadCSV(filePath, nrow, useCols);
+    public List<Integer> getAvailableColumns(String file) throws Exception {
+        List<String> headers;
+        if (csv(file)) {
+            try (BufferedReader reader = Files.newBufferedReader(Paths.get(file), StandardCharsets.UTF_8)) {
+                String line = reader.readLine();
+                headers = line == null ? Collections.emptyList() : Arrays.asList(line.split(",", -1));
+            }
+        } else {
+            requireXlsx(file);
+            try (InputStream input = Files.newInputStream(Paths.get(file)); Workbook book = workbook(input)) {
+                Iterator<Row> rows = book.getSheetAt(0).iterator();
+                headers = rows.hasNext() ? headers(rows.next()) : Collections.emptyList();
+            }
         }
-
-        try (InputStream is = new FileInputStream(filePath); Workbook wb = StreamingReader.builder().rowCacheSize(1000)
-                .bufferSize(4096).open(is)) {
-
-            Sheet sheet = wb.getSheetAt(0);
-            Iterator<Row> rowIt = sheet.iterator();
-            if (!rowIt.hasNext()) {
-                return new double[0][0];
-            }
-
-            Row header = rowIt.next();
-            Map<String, Integer> nameToIndex = new LinkedHashMap<>();
-            DataFormatter fmt = new DataFormatter();
-            for (int c = 0; c < header.getLastCellNum(); c++) {
-                Cell cell = header.getCell(c);
-                String colName = fmt.formatCellValue(cell).trim();
-                if (!colName.isEmpty()) {
-                    nameToIndex.put(colName, c);
-                }
-            }
-
-            List<Integer> colIdx;
-            if (useCols == null || useCols.isEmpty()) {
-
-                colIdx = new ArrayList<>(nameToIndex.values());
-            } else {
-                colIdx = new ArrayList<>();
-                for (String name : useCols) {
-                    Integer idx = nameToIndex.get(name);
-                    if (idx == null) {
-                        throw new IllegalArgumentException("No name exists: " + name);
-                    }
-                    colIdx.add(idx);
-                }
-            }
-
-            List<double[]> rows = new ArrayList<>();
-            int taken = 0;
-            while (rowIt.hasNext()) {
-                if (nrow != null && taken >= nrow) break;
-
-                Row r = rowIt.next();
-                double[] vals = new double[colIdx.size()];
-                boolean bad = false;
-
-                for (int i = 0; i < colIdx.size(); i++) {
-                    int c = colIdx.get(i);
-                    Cell cell = r.getCell(c);
-                    if (cell == null) {
-                        bad = true;
-                        break;
-                    }
-
-                    Double v = getNumeric(cell, fmt);
-                    if (v == null || v.isNaN() || v.isInfinite()) {
-                        bad = true;
-                        break;
-                    }
-                    vals[i] = v;
-                }
-
-                if (!bad) {
-                    rows.add(vals);
-                    taken++;
-                }
-            }
-            return rows.toArray(new double[0][]);
-        }
+        return select(headers, null, null);
     }
 
-    private double[][] loadCSV(String filePath, Integer nrow, List<String> useCols) {
-
-        List<double[]> rows = new ArrayList<>();
-        try (BufferedReader br = new BufferedReader(new FileReader(filePath))) {
-            String headerLine = br.readLine();
-            if (headerLine == null) return new double[0][0];
-
-            String[] headers = headerLine.split(",");
-            Map<String, Integer> nameToIndex = new LinkedHashMap<>();
-            for (int i = 0; i < headers.length; i++) {
-                nameToIndex.put(headers[i].trim(), i);
-            }
-
-            List<Integer> colIdx;
-            if (useCols == null || useCols.isEmpty()) {
-                colIdx = new ArrayList<>(nameToIndex.values());
-            } else {
-                colIdx = new ArrayList<>();
-                for (String name : useCols) {
-                    Integer idx = nameToIndex.get(name);
-                    if (idx == null) throw new IllegalArgumentException("No name exists: " + name);
-                    colIdx.add(idx);
-                }
-            }
-
-            String line;
-            int taken = 0;
-            while ((line = br.readLine()) != null) {
-                if (nrow != null && taken >= nrow) break;
-
-                String[] parts = line.split(",");
-                double[] vals = new double[colIdx.size()];
-                boolean bad = false;
-
-                for (int i = 0; i < colIdx.size(); i++) {
-                    int c = colIdx.get(i);
-                    if (c >= parts.length) {
-                        bad = true;
-                        break;
-                    }
-                    String s = parts[c].trim();
-                    if (s.isEmpty()) {
-                        bad = true;
-                        break;
-                    }
-                    try {
-                        vals[i] = Double.parseDouble(s);
-                    } catch (Exception e) {
-                        bad = true;
-                        break;
-                    }
-                }
-
-                if (!bad) {
-                    rows.add(vals);
-                    taken++;
-                }
-            }
-        } catch (FileNotFoundException e) {
-            throw new RuntimeException(e);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        return rows.toArray(new double[0][]);
+    public double[][] loadData(String file, Integer limit, List<String> names) throws Exception {
+        return load(file, limit, names, null);
     }
 
-    private static Double getNumeric(Cell cell, DataFormatter fmt) {
+    public double[][] loadDataByIndices(String file, Integer limit, List<Integer> indices) throws Exception {
+        return load(file, limit, null, indices);
+    }
 
+    private double[][] load(String file, Integer limit, List<String> names, List<Integer> requested) throws Exception {
+        List<double[]> result = new ArrayList<>();
+        if (csv(file)) {
+            try (BufferedReader reader = Files.newBufferedReader(Paths.get(file), StandardCharsets.UTF_8)) {
+                String line = reader.readLine();
+                if (line == null) return new double[0][];
+                List<Integer> columns = select(Arrays.asList(line.split(",", -1)), names, requested);
+                while ((line = reader.readLine()) != null && (limit == null || result.size() < limit)) {
+                    Cancellation.check();
+                    String[] parts = line.split(",", -1);
+                    double[] values = new double[columns.size()];
+                    boolean valid = true;
+                    for (int i = 0; i < columns.size(); i++) {
+                        int col = columns.get(i);
+                        try {
+                            if (col >= parts.length) { valid = false; break; }
+                            values[i] = Double.parseDouble(parts[col].trim());
+                            if (!Double.isFinite(values[i])) { valid = false; break; }
+                        } catch (NumberFormatException e) { valid = false; break; }
+                    }
+                    if (valid) result.add(values);
+                }
+            }
+        } else {
+            requireXlsx(file);
+            try (InputStream input = Files.newInputStream(Paths.get(file)); Workbook book = workbook(input)) {
+                Iterator<Row> rows = book.getSheetAt(0).iterator();
+                if (!rows.hasNext()) return new double[0][];
+                List<Integer> columns = select(headers(rows.next()), names, requested);
+                DataFormatter formatter = new DataFormatter();
+                while (rows.hasNext() && (limit == null || result.size() < limit)) {
+                    Cancellation.check();
+                    Row row = rows.next();
+                    double[] values = new double[columns.size()];
+                    boolean valid = true;
+                    for (int i = 0; i < columns.size(); i++) {
+                        Double value = numeric(row.getCell(columns.get(i)), formatter);
+                        if (value == null || !Double.isFinite(value)) { valid = false; break; }
+                        values[i] = value;
+                    }
+                    if (valid) result.add(values);
+                }
+            }
+        }
+        return result.toArray(new double[0][]);
+    }
+
+    private static List<Integer> select(List<String> headers, List<String> names, List<Integer> requested) {
+        List<Integer> selected = new ArrayList<>();
+        if (requested != null) selected.addAll(requested);
+        else if (names != null && !names.isEmpty()) {
+            for (String name : names) {
+                int found = -1;
+                for (int i = 0; i < headers.size(); i++) if (headers.get(i).trim().equals(name)) { found = i; break; }
+                if (found < 0) throw new IllegalArgumentException("No column named: " + name);
+                selected.add(found);
+            }
+        } else for (int i = 0; i < headers.size(); i++) if (!headers.get(i).trim().isEmpty()) selected.add(i);
+        Set<Integer> seen = new HashSet<>();
+        for (int col : selected) {
+            if (col < 0 || col >= headers.size() || headers.get(col).trim().isEmpty() || !seen.add(col)) throw new IllegalArgumentException("Invalid or repeated column index: " + col);
+        }
+        return selected;
+    }
+
+    private static List<String> headers(Row row) {
+        List<String> result = new ArrayList<>();
+        DataFormatter formatter = new DataFormatter();
+        for (int i = 0; i < row.getLastCellNum(); i++) result.add(formatter.formatCellValue(row.getCell(i)).trim());
+        return result;
+    }
+    private static Double numeric(Cell cell, DataFormatter formatter) {
         if (cell == null) return null;
-        switch (cell.getCellType()) {
-            case NUMERIC:
-                return cell.getNumericCellValue();
-            case STRING:
-                String s = cell.getStringCellValue().trim();
-                if (s.isEmpty()) return null;
-                try {
-                    return Double.parseDouble(s);
-                } catch (Exception e) {
-                    return null;
-                }
-            case FORMULA:
-                try {
-                    return cell.getNumericCellValue();
-                } catch (Exception e) {
-                    String fs = fmt.formatCellValue(cell);
-                    try {
-                        return Double.parseDouble(fs.trim());
-                    } catch (Exception ex) {
-                        return null;
-                    }
-                }
-            default:
-                return null;
+        try {
+            if (cell.getCellType() == CellType.NUMERIC || cell.getCellType() == CellType.FORMULA) return cell.getNumericCellValue();
+            if (cell.getCellType() == CellType.STRING) return Double.valueOf(cell.getStringCellValue().trim());
+        } catch (RuntimeException e) {
+            try { return Double.valueOf(formatter.formatCellValue(cell).trim()); }
+            catch (RuntimeException ignored) { return null; }
         }
+        return null;
+    }
+    private static Workbook workbook(InputStream input) { return StreamingReader.builder().rowCacheSize(1000).bufferSize(4096).open(input); }
+    private static boolean csv(String file) { return file.toLowerCase(Locale.ROOT).endsWith(".csv"); }
+    private static void requireXlsx(String file) {
+        if (!file.toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw new IllegalArgumentException("Expected CSV or XLSX input");
     }
 }

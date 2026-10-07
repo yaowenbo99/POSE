@@ -1,7 +1,6 @@
 package com.data.Utils;
 
 
-import com.data.Do.Pixel;
 import com.data.Do.PixelSet;
 import lombok.Data;
 
@@ -25,8 +24,7 @@ public class RgbImage {
 
         for (int i = 0; i < x_res; i++) {
             for (int j = 0; j < y_res; j++) {
-                Pixel pixel = pixelSet.getPixels()[i][j];
-                double density = pixel.getDensity();
+                double density = pixelSet.getPixels()[i][j];
                 if (density == 0.0) {
                     continue;
                 }
